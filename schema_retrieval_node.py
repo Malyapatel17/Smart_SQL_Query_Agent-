@@ -631,7 +631,7 @@ class SchemaRetrievalNode:
             logger.info(f"  Schema size: {len(schema_context)} chars")
             logger.info("=" * 60)
 
-            return states
+            return state
 
         except Exception as e:
             logger.error(f"Error: {str(e)}", exc_info=True)

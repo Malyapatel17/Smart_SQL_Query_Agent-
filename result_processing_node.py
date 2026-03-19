@@ -1,12 +1,26 @@
 """
-result_processing_node.py - OPTIMIZED
+result_processing_node.py - PHASE 1 REWRITE
 
+KEY CHANGES FROM PREVIOUS VERSION:
+====================================
+1. Returns structured response_data dict instead of raw string
+2. LLM token optimization — LLM only sees sample rows, not full dataset
+3. Response type thresholds:
+   - 0 rows       → empty
+   - 1 row        → oneliner (stat card)
+   - 2-5 rows     → small_table (full inline)
+   - 6-100 rows   → medium_table (5-row preview + popup)
+   - >100 rows    → large_table (explanation + Excel export only)
+4. Generates result_summary (1 sentence) for session memory
+5. Generates execution_id for Excel export caching
 """
 
 from typing import Dict, List, Any, Optional
 from state import AgentState
 import logging
 import json
+import uuid
+import os
 from dotenv import load_dotenv
 load_dotenv()
 
@@ -21,12 +35,18 @@ except ImportError:
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+# Row count thresholds
+THRESHOLD_ONELINER = 1
+THRESHOLD_SMALL = 5
+THRESHOLD_MEDIUM = 100
+
 
 class ResultProcessingNode:
     """
-    Result Processing + NL Response Generation Node.
+    Result Processing Node — Phase 1.
 
-    OPTIMIZED: Handles both database execution results and generic SQL with unified methods.
+    Determines response_type based on row count, optimizes token usage,
+    and returns structured response_data for the frontend.
     """
 
     def __init__(
@@ -34,514 +54,383 @@ class ResultProcessingNode:
             llm_provider: str = "google",
             model_name: str = "gemini-2.5-flash-lite",
             api_key: Optional[str] = None,
-            max_rows_to_llm: int = 10000 ##########################Warning if query return more than 10000 rows the result will be wrong so increase limit for large dataset###########
+            sample_rows_for_llm: int = 5
     ):
         self.llm_provider = llm_provider
         self.model_name = model_name
-        self.max_rows_to_llm = max_rows_to_llm
-
-        # Get API key
-        import os
+        self.sample_rows_for_llm = sample_rows_for_llm
         self.api_key = api_key or os.getenv('GOOGLE_API_KEY')
 
-        # Initialize LLM
         if LANGCHAIN_AVAILABLE and self.api_key:
             self.llm = self._initialize_llm()
         else:
             self.llm = None
-            logger.warning("LLM not available - using simple formatting")
+            logger.warning("LLM not available — using fallback formatting")
 
     def _initialize_llm(self):
-        """Initialize LLM."""
         try:
-            if self.llm_provider == "google":
-                return ChatGoogleGenerativeAI(
-                    model=self.model_name,
-                    temperature=0.3,
-                    google_api_key=self.api_key
-                )
-            return None
+            return ChatGoogleGenerativeAI(
+                model=self.model_name,
+                temperature=0.3,
+                google_api_key=self.api_key
+            )
         except Exception as e:
             logger.error(f"LLM initialization failed: {str(e)}")
             return None
 
-    def _create_response_prompt(
+    def _determine_response_type(self, total_rows: int, database_connected: bool) -> str:
+        """Determine response type based on row count."""
+        if not database_connected:
+            return "generic"
+        if total_rows == 0:
+            return "empty"
+        if total_rows == THRESHOLD_ONELINER:
+            return "oneliner"
+        if total_rows <= THRESHOLD_SMALL:
+            return "small_table"
+        if total_rows <= THRESHOLD_MEDIUM:
+            return "medium_table"
+        return "large_table"
+
+    def _get_llm_explanation(
             self,
-            mode: str,
             user_question: str,
             sql_query: str,
-            results_json: Optional[str] = None,
-            total_rows: Optional[int] = None
-    ) -> ChatPromptTemplate:
+            response_type: str,
+            results: List[Dict],
+            total_rows: int,
+            columns: List[str]
+    ) -> Dict[str, str]:
         """
-        COMBINED: Create prompt for both execution results and generic SQL.
+        Get LLM explanation and one-sentence summary.
+
+        TOKEN OPTIMIZATION:
+        - small_table/oneliner: send all rows (max 5, cheap)
+        - medium_table: send first 5 rows only
+        - large_table: send column names + first 3 rows + total count only
+        - LLM never sees full dataset for medium/large
         """
-
-        if mode == 'execution':
-            # Prompt for database execution results
-            system_template = """You are a helpful data analyst assistant. Your job is to explain query results to users in natural language.
-
-    Original Question: {user_question}
-    
-    Query Results (JSON):
-    ```json
-    {results_json}
-    ```
-
-    Total Rows: {total_rows}
-    
-RESPONSE FORMAT:
-================
-
-1. SUMMARY (2-3 sentences)
-   - Direct answer to the question
-   - Key findings
-
-2. DATA DISPLAY
-   
-   Aggregations (COUNT, SUM, AVG, etc.):
-   • Display with key metrics
-   • Example: "Total Revenue: $1.2M"
-   
-   Single Row (<5 columns):
-   • Describe naturally in text
-   
-   Single Row (5+ columns):
-   • Use markdown table
-   
-   Multiple Rows (2-100):
-   • ALWAYS use markdown table
-   • Format: | Column1 | Column2 | Column3 |
-   
-   Large Results (>100 rows):
-   • Show first 100 in markdown table
-   • Add: " Showing 100 of {total_rows} rows"
-   • Note: "Specify 'show all' to see complete results"
-   • Exception: Show ALL rows if user question contains "show all", "display all", or "full results"
-
-3. TOTAL COUNT (End of response)
-   • Always include: " Total Results: {total_rows} rows"
-
-RULES:
-======
-✓ Write naturally without section headers like "Summary:", "Aggregations:", "Results:"
-✓ Use markdown tables for 2+ rows
-✓ Format numbers with commas (1,000)
-✓ Keep it concise and readable
-
-✗ CRITICAL:     Don't use asterisks (*) for emphasis
-✗ Don't show >100 rows unless user explicitly asks
-✗ Don't omit row count
-
-EMPTY RESULTS:
-==============
-"No results found. Possible reasons: [list 2-3 reasons]. Try adjusting your filters."
-
-EXAMPLES:
-=========
-
-Multiple Rows:
---------------
-"Top 3 customers by revenue:
-
-| Customer | Email | Revenue |
-|----------|-------|---------|
-| Acme Corp | acme@co.com | $250,000 |
-| TechStart | tech@co.com | $180,000 |
-| Global Inc | global@co.com | $165,000 |
-
-Total Results: 3 rows"
-
-Large Dataset:
---------------
-"Found 2,547 transactions. First 100:
-
-| ID | Date | Customer | Amount |
-|----|------|----------|--------|
-| 1 | 2024-01-15 | Alice | $5,200 |
-...
-
-Showing 100 of 2,547 rows
-Specify 'show all' to see complete results.
-
-Total Results: 2,547 rows"
-
-
-
-Generate a clear response following these guidelines.."""
-
-            human_template = "Please provide a clear, natural language response based on the query results above."
-
-        else:  # mode == 'generic'
-            # Prompt for generic SQL explanation - FIXED VERSION
-            system_template = """You are a SQL expert assistant. The user asked a question and you generated SQL for it, but it was NOT executed against a database.
-
-    User's Question: {user_question}
-
-    YOUR RESPONSE MUST FOLLOW THIS EXACT STRUCTURE:
-
-    Generated SQL Query:
-    ```sql
-    {sql_query}
-    ```
-
-    What This Query Does:
-    [Provide a brief 2-3 sentence explanation of what the query does]
-
-    **Important Notes:**
-    - This query was generated without access to your actual database
-    - Please verify table and column names match your schema
-    - Test on a development database first
-
-    Guidelines:
-    1. Show the SQL query clearly in a code block
-    2. Explain what the query does in simple terms (2-3 sentences maximum)
-    3. Mention that table/column names should be verified
-    4. Do not use symbols like '*'(CRITICAL)
-    5. Keep the explanation concise and practical"""
-
-            human_template = "Please explain the SQL query and how to use it."
-
-        return ChatPromptTemplate.from_messages([
-            ("system", system_template),
-            ("human", human_template)
-        ])
-
-    def _generate_response(
-            self,
-            state: AgentState,
-            mode: str
-    ) -> str:
-        """
-        COMBINED: Generate response for both execution results and generic SQL.
-
-        Args:
-            state: Current agent state
-            mode: 'execution' or 'generic'
-        """
-
-        # Extract common data
-        user_question = state.get('user_question', '')
-        sql_query = state.get('generated_sql', '')
-
-        # Check if LLM is available
         if not self.llm:
-            logger.info(f"No LLM - using fallback for {mode} mode")
-            return self._generate_fallback_response(state, mode)
+            return self._fallback_explanation(response_type, total_rows, results, columns)
+
+        # Determine how many rows to send to LLM
+        if response_type in ("oneliner", "small_table"):
+            llm_rows = results
+        elif response_type == "medium_table":
+            llm_rows = results[:self.sample_rows_for_llm]
+        else:  # large_table
+            llm_rows = results[:3]
+
+        rows_json = json.dumps(llm_rows, indent=2, default=str)
+
+        system_prompt = f"""You are a data analyst assistant. Analyze query results and respond in JSON.
+
+User Question: {user_question}
+Response Type: {response_type}
+Total Rows: {total_rows}
+Columns: {', '.join(columns)}
+Sample Data (first {len(llm_rows)} rows):
+{rows_json}
+
+Return ONLY valid JSON with exactly these two fields:
+{{
+  "explanation": "2-3 sentence explanation answering the user's question directly. Mention key findings. For large_table (>100 rows), explain what the data contains and recommend downloading via Excel. Do NOT use asterisks.",
+  "result_summary": "One sentence summary for memory storage. Example: Found 87 customers with revenue above $10K, led by Acme Corp."
+}}
+
+Rules:
+- explanation: Direct, insightful, no asterisks (*), no markdown headers
+- result_summary: Exactly one sentence, factual
+- Return ONLY the JSON object, no other text"""
 
         try:
-            # Prepare mode-specific data
-            if mode == 'execution':
-                logger.info("Generating natural language response from results...")
-
-                results = state.get('query_results', [])
-                total_rows = state.get('result_count', 0)
-
-                # Inline JSON conversion (removed separate method)
-                limited_results = results[:self.max_rows_to_llm]
-                results_json = json.dumps(limited_results, indent=2, default=str)
-
-                # Create prompt with results
-                prompt = self._create_response_prompt(
-                    mode='execution',
-                    user_question=user_question,
-                    sql_query=sql_query,
-                    results_json=results_json,
-                    total_rows=total_rows
-                )
-
-                # Format messages
-                messages = prompt.format_messages(
-                    user_question=user_question,
-                    sql_query=sql_query,
-                    results_json=results_json,
-                    total_rows=total_rows
-                )
-
-            else:  # mode == 'generic'
-                logger.info("Generating generic SQL explanation...")
-
-                # Create prompt without results
-                prompt = self._create_response_prompt(
-                    mode='generic',
-                    user_question=user_question,
-                    sql_query=sql_query
-                )
-
-                # Format messages
-                messages = prompt.format_messages(
-                    user_question=user_question,
-                    sql_query=sql_query
-                )
-
-            # Get response from LLM (same for both modes)
-            response = self.llm.invoke(messages)
-            nl_response = response.content.strip()
-
-            logger.info(f"✓ Response generated ({mode} mode)")
-            return nl_response
-
+            response = self.llm.invoke(system_prompt)
+            content = response.content.strip()
+            # Strip markdown fences if present
+            if content.startswith("```"):
+                content = content.split("```")[1]
+                if content.startswith("json"):
+                    content = content[4:]
+            parsed = json.loads(content.strip())
+            return {
+                "explanation": parsed.get("explanation", ""),
+                "result_summary": parsed.get("result_summary", "")
+            }
         except Exception as e:
-            logger.error(f"Response generation failed ({mode} mode): {str(e)}")
-            return self._generate_fallback_response(state, mode)
+            logger.error(f"LLM explanation failed: {str(e)}")
+            return self._fallback_explanation(response_type, total_rows, results, columns)
 
-
-    def _generate_fallback_response(
+    def _fallback_explanation(
             self,
-            state: AgentState,
-            mode: str
-    ) -> str:
-        
-        #COMBINED: Fallback response for both modes without LLM.
+            response_type: str,
+            total_rows: int,
+            results: List[Dict],
+            columns: List[str]
+    ) -> Dict[str, str]:
+        """Fallback explanation without LLM."""
+        if response_type == "empty":
+            return {
+                "explanation": "No results found for your query. Try adjusting your filters or check if the data exists.",
+                "result_summary": "Query returned no results."
+            }
+        if response_type == "oneliner":
+            vals = list(results[0].values()) if results else []
+            return {
+                "explanation": f"Query returned 1 result with values: {', '.join(str(v) for v in vals)}.",
+                "result_summary": f"Single result: {', '.join(str(v) for v in vals[:3])}."
+            }
+        if response_type == "large_table":
+            return {
+                "explanation": f"Query returned {total_rows:,} rows across {len(columns)} columns. This is a large dataset — use the Excel export button to download and explore the full results.",
+                "result_summary": f"Large query returned {total_rows:,} rows."
+            }
+        return {
+            "explanation": f"Query returned {total_rows} rows.",
+            "result_summary": f"Found {total_rows} rows."
+        }
 
-        #Args:
-            #state: Current agent state
-            #mode: 'execution' or 'generic'
-        
+    def _get_llm_generic_explanation(self, user_question: str, sql_query: str) -> Dict[str, str]:
+        """Get explanation for generic SQL (no database connected)."""
+        if not self.llm:
+            return {
+                "explanation": "SQL query generated. Please verify table and column names match your schema before running.",
+                "result_summary": "Generic SQL generated."
+            }
 
-        user_question = state.get('user_question', '')
-        sql_query = state.get('generated_sql', '')
+        prompt = f"""You are a SQL expert. Explain this generated SQL query briefly.
 
-        if mode == 'execution':
-            # Fallback for execution results
-            results = state.get('query_results', [])
-            total_rows = state.get('result_count', 0)
+User Question: {user_question}
+SQL Query: {sql_query}
 
-            if total_rows == 0:
-                return "No results found for your query."
+Return ONLY valid JSON:
+{{
+  "explanation": "2-3 sentence explanation of what this SQL does. Mention it was generated without a real schema and table/column names should be verified.",
+  "result_summary": "Generic SQL generated for: [brief description]."
+}}"""
 
-            if total_rows == 1:
-                result = results[0]
-                response = f"Found 1 result:\n\n"
-                for key, value in result.items():
-                    response += f"- **{key}**: {value}\n"
-                return response
-
-            if not results:
-                return f"Query returned {total_rows} rows (results not available)."
-
-            response = f"Found {total_rows} results:\n\n"
-            columns = list(results[0].keys())
-
-            response += "| " + " | ".join(columns) + " |\n"
-            response += "| " + " | ".join(["---"] * len(columns)) + " |\n"
-
-            for row in results[:10]:
-                response += "| " + " | ".join(str(row.get(col, "")) for col in columns) + " |\n"
-
-            if total_rows > 10:
-                response += f"\n*... and {total_rows - 10} more rows*"
-
-            return response
-
-        else:  # mode == 'generic'
-            # Fallback for generic SQL
-            response_parts = []
-
-            response_parts.append("# Generated SQL Query\n")
-            response_parts.append(f"Your Question: {user_question}\n")
-            response_parts.append(" SQL Query\n")
-            response_parts.append("```sql")
-            response_parts.append(sql_query)
-            response_parts.append("```\n")
-
-            response_parts.append(" What This Query Does\n")
-
-            # Simple analysis based on keywords
-            sql_lower = sql_query.lower()
-
-            if 'select' in sql_lower:
-                response_parts.append("- ✓ Retrieves data from the database")
-
-            if 'join' in sql_lower:
-                response_parts.append("- ✓ Combines data from multiple related tables")
-
-            if 'where' in sql_lower:
-                response_parts.append("- ✓ Filters results based on specific conditions")
-
-            if 'order by' in sql_lower:
-                response_parts.append("- ✓ Sorts results in a specific order")
-
-            if 'limit' in sql_lower or 'top' in sql_lower:
-                response_parts.append("- ✓ Returns only the specified number of records")
-
-            if 'group by' in sql_lower:
-                response_parts.append("- ✓ Groups and aggregates data")
-
-            if any(agg in sql_lower for agg in ['count(', 'sum(', 'avg(', 'max(', 'min(']):
-                response_parts.append("- ✓ Performs calculations on the data")
-
-            response_parts.append("\n Important Notes\n")
-            response_parts.append("This query was generated without access to your database.\n")
-            response_parts.append("Before running it, please:\n")
-            response_parts.append("1. Verify that table and column names match your actual schema")
-            response_parts.append("2. Test the query on a development database first")
-            response_parts.append("3. Adjust any table/column names if they differ in your database\n")
-
-            return "\n".join(response_parts)
+        try:
+            response = self.llm.invoke(prompt)
+            content = response.content.strip()
+            if content.startswith("```"):
+                content = content.split("```")[1]
+                if content.startswith("json"):
+                    content = content[4:]
+            parsed = json.loads(content.strip())
+            return {
+                "explanation": parsed.get("explanation", ""),
+                "result_summary": parsed.get("result_summary", "")
+            }
+        except Exception as e:
+            logger.error(f"Generic explanation failed: {str(e)}")
+            return {
+                "explanation": "SQL query generated without access to your database. Please verify table and column names match your actual schema.",
+                "result_summary": "Generic SQL generated."
+            }
 
     def __call__(self, state: AgentState) -> AgentState:
-        """
-        SIMPLIFIED: Execute result processing with mode-based dispatch.
-        """
+        """Execute result processing with structured output."""
         logger.info("=" * 60)
-        logger.info("RESULT PROCESSING + NL RESPONSE NODE")
+        logger.info("RESULT PROCESSING NODE (PHASE 1)")
         logger.info("=" * 60)
 
         try:
             state['current_node'] = 'result_processing'
             state['status'] = 'processing_results'
 
-            # Detect mode based on database connection
             database_connected = state.get('database_connected', False)
-            mode = 'execution' if database_connected else 'generic'
-
             user_question = state.get('user_question', '')
-            logger.info(f"User question: {user_question[:100]}...")
-            logger.info(f"Mode: {mode.upper()}")
+            sql_query = state.get('generated_sql', '')
+            execution_time = state.get('execution_time', 0.0)
 
-            # Generate response (handles both modes internally)
-            nl_response = self._generate_response(state, mode)
+            # Generate execution_id for Excel export caching
+            exec_id = f"exec_{uuid.uuid4().hex[:12]}"
+            state['execution_id'] = exec_id
 
-            # Update state
-            state['final_response'] = nl_response
+            # ── GENERIC MODE (no database) ──
+            if not database_connected:
+                logger.info("Generic mode — no database execution")
+                llm_result = self._get_llm_generic_explanation(user_question, sql_query)
+
+                response_data = {
+                    "response_type": "generic",
+                    "explanation": llm_result["explanation"],
+                    "result_summary": llm_result["result_summary"],
+                    "columns": [],
+                    "sample_rows": [],
+                    "full_data": [],
+                    "total_rows": 0,
+                    "generated_sql": sql_query,
+                    "execution_time": 0.0,
+                    "execution_id": exec_id
+                }
+
+                state['response_type'] = "generic"
+                state['response_data'] = response_data
+                state['result_summary'] = llm_result["result_summary"]
+                # Legacy compatibility
+                state['final_response'] = llm_result["explanation"]
+                state['status'] = 'completed'
+                logger.info("Generic response prepared")
+                return state
+
+            # ── EXECUTION MODE (database connected) ──
+
+            # PHASE 1 FIX: If SQL generation failed (no SQL), surface that error
+            # directly instead of crashing in result processing.
+            if not state.get('generated_sql'):
+                sql_error_msg = state.get('error_message') or "SQL could not be generated for your question."
+                response_data = {
+                    "response_type": "error",
+                    "explanation": sql_error_msg,
+                    "result_summary": "SQL generation failed.",
+                    "columns": [],
+                    "sample_rows": [],
+                    "full_data": [],
+                    "total_rows": 0,
+                    "generated_sql": "",
+                    "execution_time": 0.0,
+                    "execution_id": exec_id
+                }
+                state['response_type'] = "error"
+                state['response_data'] = response_data
+                state['result_summary'] = "SQL generation failed."
+                state['final_response'] = sql_error_msg
+                state['status'] = 'completed'
+                logger.info(f"SQL generation error surfaced to user: {sql_error_msg}")
+                return state
+
+            results = state.get('query_results') or []
+            # PHASE 1 FIX: result_count can be None when SQL failed — always default to 0
+            total_rows = state.get('result_count') or len(results)
+            columns = list(results[0].keys()) if results else []
+
+            response_type = self._determine_response_type(total_rows, database_connected)
+            logger.info(f"Response type: {response_type} ({total_rows} rows)")
+
+            # Handle error case
+            if state.get('execution_error'):
+                response_data = {
+                    "response_type": "error",
+                    "explanation": f"Query execution failed: {state.get('execution_error')}",
+                    "result_summary": "Query execution failed.",
+                    "columns": [],
+                    "sample_rows": [],
+                    "full_data": [],
+                    "total_rows": 0,
+                    "generated_sql": sql_query,
+                    "execution_time": execution_time,
+                    "execution_id": exec_id
+                }
+                state['response_type'] = "error"
+                state['response_data'] = response_data
+                state['result_summary'] = "Query execution failed."
+                state['final_response'] = response_data["explanation"]
+                state['status'] = 'completed'
+                return state
+
+            # Handle empty results
+            if response_type == "empty":
+                response_data = {
+                    "response_type": "empty",
+                    "explanation": "No results found. The query ran successfully but returned no data. Try adjusting your filters or date ranges.",
+                    "result_summary": "Query returned no results.",
+                    "columns": columns,
+                    "sample_rows": [],
+                    "full_data": [],
+                    "total_rows": 0,
+                    "generated_sql": sql_query,
+                    "execution_time": execution_time,
+                    "execution_id": exec_id
+                }
+                state['response_type'] = "empty"
+                state['response_data'] = response_data
+                state['result_summary'] = "Query returned no results."
+                state['final_response'] = response_data["explanation"]
+                state['status'] = 'completed'
+                return state
+
+            # Get LLM explanation (token-optimized)
+            llm_result = self._get_llm_explanation(
+                user_question, sql_query, response_type,
+                results, total_rows, columns
+            )
+
+            # Build full_data based on response type
+            # small/medium: include full data (frontend renders it)
+            # large: do NOT include full data in response (on-demand export only)
+            if response_type in ("oneliner", "small_table"):
+                full_data = results  # All rows, safe to include
+                sample_rows = results
+            elif response_type == "medium_table":
+                full_data = results  # Up to 100 rows — frontend popup handles it
+                sample_rows = results[:5]
+            else:  # large_table
+                full_data = []  # NOT sent in response — export endpoint fetches separately
+                sample_rows = results[:5]
+
+            response_data = {
+                "response_type": response_type,
+                "explanation": llm_result["explanation"],
+                "result_summary": llm_result["result_summary"],
+                "columns": columns,
+                "sample_rows": sample_rows,
+                "full_data": full_data,
+                "total_rows": total_rows,
+                "generated_sql": sql_query,
+                "execution_time": execution_time,
+                "execution_id": exec_id
+            }
+
+            state['response_type'] = response_type
+            state['response_data'] = response_data
+            state['result_summary'] = llm_result["result_summary"]
+            # Legacy compatibility
+            state['final_response'] = llm_result["explanation"]
             state['status'] = 'completed'
 
-            # Log preview
-            logger.info("\n" + "=" * 60)
-            logger.info(f"GENERATED RESPONSE ({mode.upper()}):")
             logger.info("=" * 60)
-            preview = nl_response[:500]
-            logger.info(preview)
-            if len(nl_response) > 500:
-                logger.info("...")
-            logger.info("=" * 60)
-
-            logger.info("\n" + "=" * 60)
             logger.info("RESULT PROCESSING NODE: Complete")
-            logger.info(f"  Response length: {len(nl_response)} chars")
-            logger.info(f"  Mode: {mode}")
-            logger.info(f"  Status: {state['status']}")
+            logger.info(f"  Type: {response_type}")
+            logger.info(f"  Rows: {total_rows}")
+            logger.info(f"  Execution ID: {exec_id}")
+            logger.info(f"  LLM saw: {min(total_rows, self.sample_rows_for_llm)} rows")
             logger.info("=" * 60)
 
             return state
 
         except Exception as e:
             logger.error(f"Result processing error: {str(e)}", exc_info=True)
-
-            # Fallback response
-            mode = 'execution' if state.get('database_connected') else 'generic'
-
-            if mode == 'execution':
-                fallback = (
-                    f"Query executed successfully with {state.get('result_count', 0)} results. "
-                    f"However, response generation failed: {str(e)}"
-                )
-            else:
-                fallback = (
-                    f"SQL query was generated but response formatting failed: {str(e)}\n\n"
-                    f"Generated SQL:\n```sql\n{state.get('generated_sql', 'N/A')}\n```"
-                )
-
-            state['final_response'] = fallback
+            exec_id = state.get('execution_id') or f"exec_{uuid.uuid4().hex[:12]}"
+            state['response_type'] = "error"
+            state['response_data'] = {
+                "response_type": "error",
+                "explanation": f"Result processing failed: {str(e)}",
+                "result_summary": "Processing error.",
+                "columns": [],
+                "sample_rows": [],
+                "full_data": [],
+                "total_rows": 0,
+                "generated_sql": state.get('generated_sql', ''),
+                "execution_time": 0.0,
+                "execution_id": exec_id
+            }
+            state['result_summary'] = "Processing error."
+            state['final_response'] = f"Error: {str(e)}"
             state['status'] = 'completed'
             state['current_node'] = 'result_processing'
-
             return state
 
-
-# ==========================================
-# FACTORY FUNCTION
-# ==========================================
 
 def create_result_processing_node(
         llm_provider: str = "google",
         model_name: str = "gemini-2.5-flash-lite",
         api_key: Optional[str] = None,
-        max_rows_to_llm: int = 10000 ##########################Warning if query return more than 10000 rows the result will be wrong so increase limit for large dataset###########
+        sample_rows_for_llm: int = 5
 ) -> ResultProcessingNode:
-    """Create result processing node."""
+    """Factory function."""
     return ResultProcessingNode(
         llm_provider=llm_provider,
         model_name=model_name,
         api_key=api_key,
-        max_rows_to_llm=max_rows_to_llm
+        sample_rows_for_llm=sample_rows_for_llm
     )
-
-
-# ==========================================
-# TESTING
-# ==========================================
-
-if __name__ == "__main__":
-    """Test optimized result processing node."""
-    print("\n" + "=" * 80)
-    print("RESULT PROCESSING NODE - OPTIMIZED VERSION TEST")
-
-    node = create_result_processing_node()
-
-    # Test 1: Execution mode (WITH database)
-    print("\n1. Testing EXECUTION MODE (with database results):")
-    print("-" * 80)
-    test_results_multiple = [
-        {'name': 'Alice', 'email': 'alice@example.com', 'revenue': 100000},
-        {'name': 'Bob', 'email': 'bob@example.com', 'revenue': 95000},
-        {'name': 'Charlie', 'email': 'charlie@example.com', 'revenue': 87000},
-    ]
-
-    state1 = {
-        'user_question': 'Show me the top 3 customers by revenue',
-        'generated_sql': 'SELECT name, email, revenue FROM customers ORDER BY revenue DESC LIMIT 3',
-        'query_results': test_results_multiple,
-        'result_count': 3,
-        'database_connected': True
-    }
-
-    result1 = node(state1)
-    print("\nGenerated Response:")
-    print("-" * 80)
-    print(result1['final_response'])
-    print("-" * 80)
-
-    # Test 2: Generic mode (NO database)
-    print("\n2. Testing GENERIC MODE (no database execution):")
-    print("-" * 80)
-    state2 = {
-        'user_question': 'Show me the top 10 customers by revenue',
-        'generated_sql': 'SELECT name, email, revenue FROM customers ORDER BY revenue DESC LIMIT 10',
-        'database_connected': False
-    }
-
-    result2 = node(state2)
-    print("\nGenerated Response:")
-    print("-" * 80)
-    print(result2['final_response'])
-    print("-" * 80)
-
-    # Test 3: Empty results (WITH database)
-    print("\n3. Testing EMPTY RESULTS (execution mode):")
-    print("-" * 80)
-    state3 = {
-        'user_question': 'Show customers with negative revenue',
-        'generated_sql': 'SELECT * FROM customers WHERE revenue < 0',
-        'query_results': [],
-        'result_count': 0,
-        'database_connected': True
-    }
-
-    result3 = node(state3)
-    print("\nGenerated Response:")
-    print("-" * 80)
-    print(result3['final_response'])
-    print("-" * 80)
-
-    print("\n" + "=" * 80)
-    print(" All tests complete!")
-    print("=" * 80)
-    print("\nOptimization Summary:")
-    print("   Method count: 9 → 5 (44% reduction)")
-    print("   Code duplication: Eliminated ~200 lines")
-    print("   Single source of truth for each operation")
-    print("   Easier to maintain and debug")
-    print("   Same functionality, cleaner code")
-    print("=" * 80)

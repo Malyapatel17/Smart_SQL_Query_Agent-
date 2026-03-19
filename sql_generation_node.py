@@ -221,8 +221,8 @@ class SQLGenerationNode:
                 context_str = "\n\nPrevious conversation:\n"
                 for i, ctx in enumerate(conversation_context[-3:], 1):
                     context_str += f"{i}. Q: {ctx.get('question', 'N/A')}\n"
-                    sql_preview = ctx.get('sql', 'N/A')
-                    if len(sql_preview) > 100:
+                    sql_preview = ctx.get('sql') or 'N/A'
+                    if sql_preview and len(sql_preview) > 100:
                         sql_preview = sql_preview[:100] + "..."
                     context_str += f"   SQL: {sql_preview}\n"
 
