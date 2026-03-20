@@ -1,14 +1,14 @@
 """
 state.py - Complete Production-Ready State Definition for SQL Query Agent
 
-VERSION: 2.0 (Updated after node review)
-CHANGES FROM V1:
-- Added missing fields used by nodes
-- Fixed type definitions
-- Added database_metadata
-- Added human review fields
-- Fixed Literal types
-- Added helper functions for state management
+VERSION: 3.0 (Phase 1 Update)
+CHANGES FROM V2:
+- Added mode field: developer | user
+- Added turn_number, session_turn_limit
+- Added execution_id for Excel export caching
+- Added response_type for structured frontend rendering
+- Added result_summary for session memory
+- Added response_data structured output dict
 """
 
 from typing import TypedDict, Optional, List, Dict, Any, Literal
@@ -30,19 +30,23 @@ class AgentState(TypedDict, total=False):
     """Natural language query from user"""
 
     database_connection: Optional[str]
-    """Database connection string (optional)
-    Examples:
-    - postgresql://user:pass@localhost:5432/sales_db
-    - mysql://user:pass@localhost:3306/inventory_db
-    - sqlite:///path/to/database.db
-    - None (for generic SQL generation)
-    """
+    """Database connection string (optional)"""
 
     database_type: Optional[str]
-    """Database dialect: postgresql, mysql, sqlite, mssql, oracle, etc."""
+    """Database dialect: postgresql, mysql, sqlite, mssql"""
 
     # ==========================================
-    # SESSION TRACKING (Short-term memory)
+    # MODE (Developer vs User)
+    # ==========================================
+    mode: Literal["developer", "user"]
+    """
+    Workflow mode set at session creation:
+    - developer: human-in-loop interrupt is ACTIVE (review SQL before execution)
+    - user: human review is BYPASSED, auto-approves all validated SQL
+    """
+
+    # ==========================================
+    # SESSION TRACKING
     # ==========================================
     session_id: str
     """Unique identifier for this conversation session"""
@@ -53,210 +57,158 @@ class AgentState(TypedDict, total=False):
     timestamp: str
     """ISO timestamp when request was created"""
 
+    turn_number: Optional[int]
+    """Current turn number within the session (1-5)"""
+
+    session_turn_limit: Optional[int]
+    """Maximum turns allowed in this session (default: 5)"""
+
     conversation_context: List[Dict[str, Any]]
-    """Short-term memory: Last few Q&A pairs in this session
+    """
+    Short-term memory: Last 3 Q&A pairs injected from session store.
     Format: [
         {
             "question": "...",
             "sql": "...",
             "result_count": 10,
+            "tables_used": ["customers"],
+            "result_summary": "Found 10 customers ordered by revenue.",
             "timestamp": "..."
         }
     ]
-    Stored in memory only, deleted when session ends.
+    Pre-loaded by FastAPI from session store — DO NOT overwrite in start_node.
     """
 
     # ==========================================
     # VALIDATION RESULTS (input_validation_node)
     # ==========================================
     validation_passed: bool
-    """Whether input validation succeeded"""
-
     is_safe: bool
-    """Whether input is safe (no SQL injection)"""
-
     is_database_related: bool
-    """Whether question is about querying data"""
-
     intent: Optional[str]
-    """Query intent: aggregation, sorting, filtering, simple_select, join"""
-
     entities: Optional[Dict[str, List[str]]]
-    """Extracted entities:
-    {
-        "numbers": ["5", "1000"],
-        "dates": ["last month", "Q4"],
-        "potential_tables": ["products", "orders"],
-        "potential_columns": ["revenue", "price"],
-        "percentages": ["10%"]
-    }
-    """
-
     complexity: Optional[str]
-    """Query complexity: simple, medium, complex"""
+    input_validation_status: Optional[str]
+    intent_score: Optional[int]
+    keyword_count: Optional[int]
 
     # ==========================================
     # DATABASE CONNECTION (database_check_node)
     # ==========================================
     has_database: bool
-    """Whether database connection is available"""
-
     database_connected: bool
-    """Whether connection test succeeded"""
-
     connection_error: Optional[str]
-    """Error message if connection failed"""
-
     database_metadata: Optional[Dict[str, Any]]
-    """Database metadata from successful connection:
-    {
-        'version': 'PostgreSQL 14.5',
-        'database_name': 'sales_db',
-        'table_count': 25,
-        'type': 'PostgreSQL',
-        'charset': 'utf8mb4',  # MySQL only
-        'collation': 'utf8mb4_general_ci'  # MySQL only
-    }
-    """
 
     # ==========================================
     # SCHEMA INFORMATION (schema_retrieval_node)
     # ==========================================
     schema_context: Optional[str]
-    """Database schema as formatted string (for LLM context)"""
-
     relevant_tables: List[str]
-    """Tables relevant to the user's question"""
-
     sample_data: Optional[Dict[str, List[Dict]]]
-    """Sample rows from relevant tables
-    Format: {'table_name': [{'col1': val1, 'col2': val2}, ...]}
-    """
 
     # ==========================================
     # SQL GENERATION (sql_generation_node)
     # ==========================================
     query_type: Literal["specific", "generic"]
-    """Whether generating specific (with schema) or generic SQL"""
-
     detected_database_type: Optional[str]
-    """For generic SQL: detected database type from user question
-    (e.g., 'postgresql', 'mysql', 'ansi')
-    """
-
     generated_sql: Optional[str]
-    """The SQL query generated by LLM"""
-
     sql_explanation: Optional[str]
-    """Plain English explanation of the query"""
-
     schema_assumptions: Optional[str]
-    """For generic SQL: assumed schema structure"""
-
     llm_confidence: Optional[float]
-    """LLM's confidence score (0.0 to 1.0)"""
 
     # ==========================================
     # SQL VALIDATION (sql_validation_node)
     # ==========================================
     validation_errors: List[str]
-    """Errors found during SQL validation"""
-
     validation_warnings: List[str]
-    """Warnings (non-blocking issues)"""
-
     sql_is_valid: bool
-    """Whether SQL passed all validation checks"""
+    sql_valid: Optional[bool]
+    error_type: Optional[str]
 
     # ==========================================
     # HUMAN-IN-THE-LOOP (human_review_node)
+    # Only active when mode == 'developer'
     # ==========================================
     human_approval_status: Optional[Literal["approved", "edited", "rejected", "regenerate", "pending"]]
-    """Human's decision after reviewing the SQL
-    - approved: Execute as-is
-    - edited: Human modified the SQL
-    - rejected: Stop workflow
-    - regenerate: Ask AI to try again
-    - pending: Awaiting human decision (after interrupt)
-    """
-
     human_feedback: Optional[str]
-    """Feedback provided by human"""
-
     edited_sql: Optional[str]
-    """SQL edited by human (if status is 'edited')"""
-
     review_summary: Optional[str]
-    """Formatted review summary for display to human"""
-
     can_auto_approve: Optional[bool]
-    """Whether SQL can be auto-approved (high confidence, no errors)"""
-
     is_write_operation: Optional[bool]
-    """Whether SQL is a write operation (INSERT/UPDATE/DELETE)"""
-
     regeneration_feedback: Optional[str]
-    """Feedback from human when requesting regeneration"""
 
     # ==========================================
     # QUERY EXECUTION (query_execution_node)
     # ==========================================
     query_results: Optional[List[Dict]]
-    """Results from executing the query"""
-
     result_count: Optional[int]
-    """Number of rows returned"""
-
     execution_time: Optional[float]
-    """Query execution time in seconds"""
-
     execution_error: Optional[str]
-    """Error message if execution failed"""
 
     # ==========================================
-    # FINAL RESPONSE (result_processing_node)
+    # STRUCTURED RESULT OUTPUT (result_processing_node)
+    # New in Phase 1 — replaces raw string final_response
     # ==========================================
+    response_type: Optional[Literal["oneliner", "small_table", "medium_table", "large_table", "empty", "error"]]
+    """
+    Tells the frontend how to render the result:
+    - oneliner:     1 row or single aggregation → stat card display
+    - small_table:  2-5 rows → full inline table in chat bubble
+    - medium_table: 6-100 rows → 5-row preview + popup modal button
+    - large_table:  >100 rows → explanation + row count + Excel export only
+    - empty:        0 rows → error/suggestions message
+    - error:        query failed → error message
+    """
+
+    response_data: Optional[Dict[str, Any]]
+    """
+    Structured result data for frontend rendering:
+    {
+        "response_type": "medium_table",
+        "explanation": "LLM explanation text (2-3 sentences)",
+        "result_summary": "One sentence for session memory",
+        "columns": ["name", "revenue", "region"],
+        "sample_rows": [...first 5 rows...],
+        "full_data": [...all rows, only for small/medium...],
+        "total_rows": 87,
+        "generated_sql": "SELECT ...",
+        "execution_time": 0.142,
+        "execution_id": "exec_abc123"   ← for Excel export endpoint
+    }
+    """
+
+    result_summary: Optional[str]
+    """
+    One-sentence summary of what was found.
+    Stored in session store for conversation memory.
+    Example: "Found 10 customers ordered by revenue, led by Acme Corp at $2.1M."
+    """
+
+    execution_id: Optional[str]
+    """
+    Short-lived cache key for Excel export endpoint.
+    Generated after successful query execution.
+    Expires in 10 minutes server-side.
+    """
+
     final_response: Optional[str]
-    """Natural language response to user"""
+    """Legacy string response — kept for backward compatibility"""
 
     response_format: str
-    """How to present results: text, table, json, chart
-    Default: 'text' (LLM decides format)
-    """
+    """How to present results: text, table, json"""
 
     # ==========================================
     # WORKFLOW CONTROL
     # ==========================================
     status: str
-    """Current workflow status:
-    - initialized
-    - validating
-    - validated
-    - checking_database
-    - retrieving_schema
-    - generating_sql
-    - validating_sql
-    - awaiting_human_approval ( INTERRUPT)
-    - approved
-    - regenerating
-    - executing_query
-    - processing_results
-    - completed
-    - failed
-    - rejected
-    """
-
     current_node: str
-    """Name of the current node being executed"""
-
     retry_count: int
-    """Number of retry attempts (for error recovery)"""
-
     max_retries: int
-    """Maximum retry attempts allowed"""
-
     error_message: Optional[str]
-    """General error message (if workflow failed)"""
+    error_handled: Optional[bool]
+    error_suggestions: Optional[List[str]]
+    generic_mode: Optional[bool]
 
 
 # ==========================================
@@ -269,20 +221,24 @@ def create_initial_state(
         database_type: Optional[str] = None,
         session_id: Optional[str] = None,
         conversation_context: Optional[List[Dict]] = None,
-        response_format: str = "text"
+        response_format: str = "text",
+        mode: str = "user",
+        turn_number: Optional[int] = None,
+        session_turn_limit: int = 5
 ) -> AgentState:
     """
     Create initial state with sensible defaults.
-
-    This is called BEFORE passing to LangGraph.
 
     Args:
         user_question: Natural language query
         database_connection: Database URI (optional)
         database_type: Database dialect (optional)
         session_id: Existing session ID (optional)
-        conversation_context: Existing conversation history (optional)
-        response_format: How to present results (default: 'text')
+        conversation_context: Pre-loaded from session store — injected by FastAPI
+        response_format: How to present results
+        mode: 'developer' (human-in-loop) or 'user' (auto-approve)
+        turn_number: Current turn in session
+        session_turn_limit: Max turns allowed (default 5)
 
     Returns:
         AgentState with all required fields initialized
@@ -298,32 +254,40 @@ def create_initial_state(
         database_connection=database_connection,
         database_type=database_type,
 
+        # Mode
+        mode=mode,
+
         # Session tracking
         session_id=session_id,
         request_id=f"req_{uuid.uuid4().hex[:8]}",
         timestamp=datetime.now(UTC).isoformat(),
+        # IMPORTANT: Use pre-loaded context from session store if provided
+        # FastAPI injects this — start_node must NOT overwrite it
         conversation_context=conversation_context or [],
+        turn_number=turn_number,
+        session_turn_limit=session_turn_limit,
 
-        # Validation (defaults)
+        # Validation defaults
         validation_passed=False,
         is_safe=True,
         is_database_related=False,
         intent=None,
         entities=None,
         complexity=None,
+        input_validation_status=None,
 
-        # Database (defaults)
+        # Database defaults
         has_database=database_connection is not None,
         database_connected=False,
         connection_error=None,
         database_metadata=None,
 
-        # Schema (defaults)
+        # Schema defaults
         schema_context=None,
         relevant_tables=[],
         sample_data=None,
 
-        # SQL Generation (defaults)
+        # SQL generation defaults
         query_type="specific" if database_connection else "generic",
         detected_database_type=None,
         generated_sql=None,
@@ -331,12 +295,14 @@ def create_initial_state(
         schema_assumptions=None,
         llm_confidence=None,
 
-        # Validation (defaults)
+        # Validation defaults
         validation_errors=[],
         validation_warnings=[],
         sql_is_valid=False,
+        sql_valid=False,
+        error_type=None,
 
-        # Human review (defaults)
+        # Human review defaults
         human_approval_status=None,
         human_feedback=None,
         edited_sql=None,
@@ -345,13 +311,19 @@ def create_initial_state(
         is_write_operation=None,
         regeneration_feedback=None,
 
-        # Execution (defaults)
+        # Execution defaults
         query_results=None,
         result_count=None,
         execution_time=None,
         execution_error=None,
 
-        # Response (defaults)
+        # Structured result defaults (Phase 1)
+        response_type=None,
+        response_data=None,
+        result_summary=None,
+        execution_id=None,
+
+        # Legacy
         final_response=None,
         response_format=response_format,
 
@@ -360,235 +332,64 @@ def create_initial_state(
         current_node="start",
         retry_count=0,
         max_retries=3,
-        error_message=None
+        error_message=None,
+        error_handled=False,
+        error_suggestions=None,
+        generic_mode=False
     )
 
 
-# ==========================================
-# STATE VALIDATION HELPERS
-# ==========================================
-
 def validate_state(state: AgentState) -> tuple[bool, List[str]]:
-    """
-    Validate state has required fields.
-
-    Args:
-        state: State to validate
-
-    Returns:
-        (is_valid, list_of_errors)
-    """
+    """Validate state has required fields."""
     errors = []
-
-    # Required fields
-    required_fields = [
-        'user_question',
-        'session_id',
-        'request_id',
-        'timestamp',
-        'status',
-        'current_node'
-    ]
-
+    required_fields = ['user_question', 'session_id', 'request_id', 'timestamp', 'status', 'current_node']
     for field in required_fields:
         if field not in state or state[field] is None:
             errors.append(f"Missing required field: {field}")
-
-    # Validate types
-    if 'user_question' in state and not isinstance(state['user_question'], str):
-        errors.append("user_question must be a string")
-
-    if 'llm_confidence' in state and state['llm_confidence'] is not None:
-        if not isinstance(state['llm_confidence'], (int, float)):
-            errors.append("llm_confidence must be a number")
-        elif not (0.0 <= state['llm_confidence'] <= 1.0):
-            errors.append("llm_confidence must be between 0.0 and 1.0")
-
-    is_valid = len(errors) == 0
-    return is_valid, errors
+    return len(errors) == 0, errors
 
 
 def get_state_summary(state: AgentState) -> str:
-    """
-    Get human-readable summary of state.
-
-    Args:
-        state: Current state
-
-    Returns:
-        Formatted summary string
-    """
-    lines = []
-    lines.append("=" * 60)
-    lines.append("STATE SUMMARY")
-    lines.append("=" * 60)
-    lines.append(f"Session ID: {state.get('session_id', 'N/A')}")
-    lines.append(f"Request ID: {state.get('request_id', 'N/A')}")
-    lines.append(f"Status: {state.get('status', 'N/A')}")
-    lines.append(f"Current Node: {state.get('current_node', 'N/A')}")
-    lines.append("")
-
-    user_question = state.get('user_question', 'N/A')
-    if user_question and len(user_question) > 80:
-        user_question = user_question[:80] + "..."
-    lines.append(f"User Question: {user_question}")
-
-    lines.append(f"Has Database: {state.get('has_database', False)}")
-    lines.append(f"Database Connected: {state.get('database_connected', False)}")
-    lines.append("")
-    lines.append(f"Generated SQL: {'Yes' if state.get('generated_sql') else 'No'}")
-    lines.append(f"SQL Valid: {state.get('sql_is_valid', False)}")
-    lines.append(f"Approval Status: {state.get('human_approval_status', 'N/A')}")
-    lines.append("")
-
-    # Handle None values properly for formatting
-    result_count = state.get('result_count') or 0
-    lines.append(f"Query Results: {result_count} rows")
-
-    execution_time = state.get('execution_time')
-    if execution_time is not None:
-        lines.append(f"Execution Time: {execution_time:.3f}s")
-    else:
-        lines.append("Execution Time: N/A")
-
-    lines.append("")
-
-    if state.get('error_message'):
-        lines.append(f"Error: {state.get('error_message')}")
-
-    validation_errors = state.get('validation_errors', [])
-    if validation_errors:
-        lines.append(f"Validation Errors: {len(validation_errors)}")
-        for i, error in enumerate(validation_errors[:3], 1):
-            lines.append(f"  {i}. {error}")
-
-    lines.append("=" * 60)
+    """Get human-readable summary of state."""
+    lines = [
+        "=" * 60, "STATE SUMMARY", "=" * 60,
+        f"Session ID: {state.get('session_id', 'N/A')}",
+        f"Mode: {state.get('mode', 'N/A')}",
+        f"Turn: {state.get('turn_number', 'N/A')} / {state.get('session_turn_limit', 5)}",
+        f"Status: {state.get('status', 'N/A')}",
+        f"Current Node: {state.get('current_node', 'N/A')}",
+        "",
+        f"User Question: {str(state.get('user_question', 'N/A'))[:80]}",
+        f"Database Connected: {state.get('database_connected', False)}",
+        f"Response Type: {state.get('response_type', 'N/A')}",
+        f"Result Count: {state.get('result_count') or 0}",
+        "=" * 60
+    ]
     return "\n".join(lines)
 
 
-# ==========================================
-# STATE RESET HELPERS
-# ==========================================
-
 def reset_for_regeneration(state: AgentState) -> AgentState:
-    """
-    Reset state fields for SQL regeneration.
-
-    Keeps: user input, session, validation, schema
-    Resets: SQL generation, validation, execution, response
-
-    Args:
-        state: Current state
-
-    Returns:
-        State ready for regeneration
-    """
-    # Clear SQL generation
+    """Reset state fields for SQL regeneration."""
     state['generated_sql'] = None
     state['sql_explanation'] = None
     state['llm_confidence'] = None
     state['schema_assumptions'] = None
-
-    # Clear SQL validation
     state['validation_errors'] = []
     state['validation_warnings'] = []
     state['sql_is_valid'] = False
-
-    # Clear human review
     state['human_approval_status'] = None
     state['human_feedback'] = None
     state['edited_sql'] = None
     state['review_summary'] = None
-
-    # Clear execution
     state['query_results'] = None
     state['result_count'] = None
     state['execution_time'] = None
     state['execution_error'] = None
-
-    # Clear response
     state['final_response'] = None
-
-    # Update workflow control
+    state['response_type'] = None
+    state['response_data'] = None
+    state['result_summary'] = None
+    state['execution_id'] = None
     state['status'] = 'regenerating'
     state['current_node'] = 'sql_generation'
-
     return state
-
-
-# ==========================================
-# EXAMPLE USAGE
-# ==========================================
-
-if __name__ == "__main__":
-    """Test state creation and validation."""
-
-    print("\n" + "=" * 60)
-    print("STATE MODULE - Test")
-    print("=" * 60)
-
-    # Test 1: Create initial state
-    print("\n1. Creating initial state...")
-    state = create_initial_state(
-        user_question="Show me top 10 customers by revenue",
-        database_connection="postgresql://user:pass@localhost/sales",
-        database_type="postgresql"
-    )
-
-    print(get_state_summary(state))
-
-    # Test 2: Validate state
-    print("\n2. Validating state...")
-    is_valid, errors = validate_state(state)
-    print(f"Valid: {is_valid}")
-    if errors:
-        print(f"Errors: {errors}")
-    else:
-        print("✓ No errors")
-
-    # Test 3: Simulate workflow updates
-    print("\n3. Simulating workflow updates...")
-    state['status'] = 'generating_sql'
-    state['current_node'] = 'sql_generation'
-    state['generated_sql'] = "SELECT * FROM customers ORDER BY revenue DESC LIMIT 10"
-    state['llm_confidence'] = 0.95
-    state['sql_is_valid'] = True
-
-    print(get_state_summary(state))
-
-    # Test 4: Reset for regeneration
-    print("\n4. Testing regeneration reset...")
-    state = reset_for_regeneration(state)
-    print(f"Status after reset: {state['status']}")
-    print(f"Generated SQL after reset: {state.get('generated_sql')}")
-    print(f"User question preserved: {state['user_question'][:50]}")
-
-    # Test 5: Invalid state
-    print("\n5. Testing invalid state...")
-    invalid_state = AgentState(
-        session_id="test",
-        request_id="test",
-        timestamp="2024-01-01",
-        status="test",
-        current_node="test"
-        # Missing user_question
-    )
-
-    is_valid, errors = validate_state(invalid_state)
-    print(f"Valid: {is_valid}")
-    print(f"Errors: {errors}")
-
-    print("\n" + "=" * 60)
-    print(" State module tests complete!")
-    print("=" * 60)
-    print("\nState is now ready for integration with:")
-    print("  ✓ start_node.py")
-    print("  ✓ input_validation_node.py")
-    print("  ✓ database_check_node.py")
-    print("  ✓ schema_retrieval_node.py")
-    print("  ✓ sql_generation_node.py")
-    print("  ✓ sql_validation_node.py")
-    print("  ✓ human_review_node.py")
-    print("  ✓ query_execution_node.py")
-    print("  ✓ result_processing_node.py")
-    print("=" * 60)

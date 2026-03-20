@@ -14,11 +14,13 @@
 .venv/
 venv/
 env/
+.env.example/
 
 # =========================
 # Environment variables
 # =========================
 .env
+.env.example
 # =========================
 # Pytest / coverage
 # =========================
@@ -64,3 +66,6 @@ dist/
 
 outputs/
 uploads/
+
+db.txt
+
