@@ -22,7 +22,7 @@ KEY DIFFERENCE FROM PREVIOUS VERSION:
 """
 
 from typing import Dict, Any, Optional, Literal
-from state import AgentState
+from backend.state import AgentState
 import logging
 from datetime import datetime
 

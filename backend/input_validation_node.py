@@ -14,7 +14,7 @@ This node validates user input for:
 import re
 from typing import Dict, List, Any, Optional, Tuple
 from datetime import datetime
-from state import AgentState
+from backend.state import AgentState
 import logging
 
 logging.basicConfig(level=logging.INFO)
@@ -493,8 +493,8 @@ if __name__ == "__main__":
     """
     Test the input validation node independently.
     """
-    from state import create_initial_state
-    from start_node import create_start_node
+    from backend.state import create_initial_state
+    from backend.start_node import create_start_node
 
     print("\n" + "=" * 80)
     print("INPUT VALIDATION NODE - COMPREHENSIVE TESTS")

@@ -17,7 +17,7 @@ Generated SQL → Syntax Check → Safety Check → Schema Check → Human Revie
 """
 
 from typing import Dict, List, Any, Tuple, Optional
-from state import AgentState
+from backend.state import AgentState
 import logging
 import re
 

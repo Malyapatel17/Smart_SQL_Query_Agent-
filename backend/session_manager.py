@@ -7,7 +7,7 @@ Handles: create, validate, save turn, change DB, export caching.
 
 import logging
 from typing import Dict, Any, Optional, Tuple
-from session_store import SessionStore, SessionRecord, TurnRecord, ExportCacheEntry, store
+from backend.session_store import SessionStore, SessionRecord, TurnRecord, ExportCacheEntry, store
 
 logger = logging.getLogger(__name__)
 

@@ -11,7 +11,7 @@ This node:
 
 import re
 from typing import Dict, Any, Optional, Tuple
-from state import AgentState
+from backend.state import AgentState
 import logging
 
 try:
@@ -596,9 +596,9 @@ def create_database_check_node() -> DatabaseCheckNode:
 
 if __name__ == "__main__":
     """Test the database check node independently."""
-    from state import create_initial_state
-    from start_node import create_start_node
-    from input_validation_node import create_input_validation_node
+    from backend.state import create_initial_state
+    from backend.start_node import create_start_node
+    from backend.input_validation_node import create_input_validation_node
 
     print("\n" + "=" * 60)
     print("TEST 1: No database connection (generic mode)")

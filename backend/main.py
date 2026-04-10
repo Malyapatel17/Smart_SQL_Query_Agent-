@@ -25,9 +25,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from session_manager import manager
-from session_store import store
-from workflow import create_sql_agent, run_agent, resume_after_review
+from backend.session_manager import manager
+from backend.session_store import store
+from backend.workflow import create_sql_agent, run_agent, resume_after_review
 
 # Excel export
 try:
@@ -184,7 +184,7 @@ async def start_session(request: StartSessionRequest):
         raise HTTPException(400, "mode must be 'user' or 'developer'")
 
     # Validate DB connection format with a quick connectivity test
-    from database_check_node import DatabaseCheckNode
+    from backend.database_check_node import DatabaseCheckNode
     checker = DatabaseCheckNode()
 
     logger.info(f"Testing DB connection: {request.database_type}")
@@ -342,7 +342,7 @@ async def change_database(session_id: str, request: ChangeDatabaseRequest):
     Deletes current session, creates new one.
     """
     # Validate new connection
-    from database_check_node import DatabaseCheckNode
+    from backend.database_check_node import DatabaseCheckNode
     checker = DatabaseCheckNode()
     success, error_msg, metadata = checker.test_database_connection(
         request.database_connection,

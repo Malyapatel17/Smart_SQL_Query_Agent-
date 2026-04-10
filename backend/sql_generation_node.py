@@ -10,7 +10,7 @@ FIXES APPLIED:
 
 from pydantic import BaseModel, Field
 from typing import Dict, List, Any, Optional
-from state import AgentState
+from backend.state import AgentState
 import logging
 import json
 import re
@@ -690,7 +690,7 @@ if __name__ == "__main__":
     print("SQL GENERATION NODE - TEST")
     print("=" * 60)
 
-    from state import create_initial_state
+    from backend.state import create_initial_state
 
     # Your test question
     question = "Show me the top 5 customers by revenue"

@@ -67,10 +67,10 @@ export default function ChatLayout() {
   const canSend   = !state.isLoading && !isExpired && !state.pendingReview;
 
   return (
-    <div className="h-full flex flex-col p-[5px]">
+    <div className="h-full flex flex-col p-3">
       {/* Top bar */}
       <header
-        className="flex items-center justify-between px-5"
+        className="flex items-center justify-between px-4"
         style={{
           height: "52px",
           background: "var(--bg-panel)",
@@ -101,7 +101,7 @@ export default function ChatLayout() {
         <div className="flex flex-col flex-1 overflow-hidden">
           {/* Messages */}
           <div
-            className="flex-1 overflow-y-auto px-6 py-5 flex flex-col gap-5"
+            className="flex-1 overflow-y-auto px-6 py-4 flex flex-col gap-5"
             style={{ scrollbarWidth: "thin", scrollbarColor: "var(--border) transparent" }}
           >
             {/* Session welcome card */}

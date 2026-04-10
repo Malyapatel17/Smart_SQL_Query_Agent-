@@ -11,7 +11,7 @@ import uuid
 import re
 from typing import Optional, Dict, Any
 from datetime import datetime, UTC
-from state import AgentState
+from backend.state import AgentState
 import logging
 
 logging.basicConfig(level=logging.INFO)

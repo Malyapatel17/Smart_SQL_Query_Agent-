@@ -67,7 +67,7 @@ export default function Sidebar() {
 
         <div className="rounded-lg p-3" style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>
           {/* Session ID */}
-          <div className="font-mono text-xs mb-2" style={{ color: "var(--text-code)" }}>
+          <div className="font-mono text-xs mb-2 break-all" style={{ color: "var(--text-code)" }}>
             {session.session_id}
           </div>
 

@@ -185,7 +185,7 @@ def main():
 
     # Check if we can import the SQL generation node
     try:
-        from sql_generation_node import create_sql_generation_node
+        from backend.sql_generation_node import create_sql_generation_node
     except ImportError:
         print("\n ERROR: Cannot import sql_generation_node.py")
         print("   Make sure sql_generation_node.py is in the same directory")

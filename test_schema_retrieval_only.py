@@ -122,8 +122,8 @@ def test_basic_retrieval():
     print("TEST 1: BASIC SCHEMA RETRIEVAL")
     print("=" * 70)
 
-    from schema_retrieval_node import create_schema_retrieval_node
-    from state import create_initial_state
+    from backend.schema_retrieval_node import create_schema_retrieval_node
+    from backend.state import create_initial_state
 
     db_path = create_test_database()
 
@@ -170,8 +170,8 @@ def test_caching():
     print("TEST 2: CACHING PERFORMANCE")
     print("=" * 70)
 
-    from schema_retrieval_node import create_schema_retrieval_node
-    from state import create_initial_state
+    from backend.schema_retrieval_node import create_schema_retrieval_node
+    from backend.state import create_initial_state
 
     db_path = create_test_database()
 
@@ -228,8 +228,8 @@ def test_semantic_selection():
     print("TEST 3: SEMANTIC TABLE SELECTION")
     print("=" * 70)
 
-    from schema_retrieval_node import create_schema_retrieval_node
-    from state import create_initial_state
+    from backend.schema_retrieval_node import create_schema_retrieval_node
+    from backend.state import create_initial_state
 
     db_path = create_test_database()
 
@@ -295,8 +295,8 @@ def test_token_limits():
     print("TEST 4: TOKEN OPTIMIZATION")
     print("=" * 70)
 
-    from schema_retrieval_node import create_schema_retrieval_node
-    from state import create_initial_state
+    from backend.schema_retrieval_node import create_schema_retrieval_node
+    from backend.state import create_initial_state
 
     db_path = create_test_database()
 
@@ -343,8 +343,8 @@ def test_relationships():
     print("TEST 5: RELATIONSHIP DETECTION")
     print("=" * 70)
 
-    from schema_retrieval_node import create_schema_retrieval_node
-    from state import create_initial_state
+    from backend.schema_retrieval_node import create_schema_retrieval_node
+    from backend.state import create_initial_state
 
     db_path = create_test_database()
 
@@ -395,8 +395,8 @@ def test_sample_data():
     print("TEST 6: SAMPLE DATA QUALITY")
     print("=" * 70)
 
-    from schema_retrieval_node import create_schema_retrieval_node
-    from state import create_initial_state
+    from backend.schema_retrieval_node import create_schema_retrieval_node
+    from backend.state import create_initial_state
 
     db_path = create_test_database()
 

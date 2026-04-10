@@ -16,7 +16,7 @@ KEY CHANGES FROM PREVIOUS VERSION:
 """
 
 from typing import Dict, List, Any, Optional
-from state import AgentState
+from backend.state import AgentState
 import logging
 import json
 import uuid
