@@ -10,7 +10,7 @@ Endpoints:
   DELETE /session/{session_id}                   — End session
   GET    /session/{session_id}/export/{exec_id}  — Download Excel
 
-Run with: uvicorn main:app --reload --port 8000
+Run with: uvicorn backend.main:app --reload --port 8000
 """
 
 import asyncio
