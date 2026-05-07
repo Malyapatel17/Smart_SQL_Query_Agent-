@@ -25,6 +25,7 @@ export default function ChatLayout() {
 
     setInput("");
     if (textareaRef.current) { textareaRef.current.style.height = "auto"; }
+    dispatch({ type: "SET_PENDING_QUESTION", question });
     dispatch({ type: "SET_LOADING", loading: true });
     dispatch({ type: "SET_ERROR", error: null });
 
@@ -67,7 +68,7 @@ export default function ChatLayout() {
   const canSend   = !state.isLoading && !isExpired && !state.pendingReview;
 
   return (
-    <div className="h-full flex flex-col p-3">
+    <div className="h-full flex flex-col">
       {/* Top bar */}
       <header
         className="flex items-center justify-between px-4"
@@ -94,16 +95,17 @@ export default function ChatLayout() {
       </header>
 
       {/* Body: sidebar + chat */}
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-1 min-h-0 overflow-hidden">
         <Sidebar />
 
         {/* Main chat column */}
-        <div className="flex flex-col flex-1 overflow-hidden">
+        <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
           {/* Messages */}
           <div
-            className="flex-1 overflow-y-auto px-6 py-4 flex flex-col gap-5"
+            className="flex-1 overflow-y-auto"
             style={{ scrollbarWidth: "thin", scrollbarColor: "var(--border) transparent" }}
           >
+            <div className="max-w-3xl mx-auto px-8 py-6 flex flex-col gap-5">
             {/* Session welcome card */}
             <div
               className="rounded-xl p-4 text-sm leading-relaxed"
@@ -138,6 +140,24 @@ export default function ChatLayout() {
             {/* Pending review (developer mode) */}
             {state.pendingReview && (
               <ReviewPanel pending={state.pendingReview} sessionId={session.session_id} />
+            )}
+
+            {/* Pending question — appears immediately on send */}
+            {state.pendingQuestion && (
+              <div className="flex flex-row-reverse gap-2.5 items-start">
+                <div
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0"
+                  style={{ background: "var(--bg-hover)", border: "1px solid var(--border)", color: "var(--text-2)" }}
+                >
+                  U
+                </div>
+                <div
+                  className="rounded-xl rounded-tr-sm px-4 py-2.5 text-sm leading-relaxed"
+                  style={{ background: "var(--accent)", color: "#fff", maxWidth: "80%" }}
+                >
+                  {state.pendingQuestion}
+                </div>
+              </div>
             )}
 
             {/* Loading indicator */}
@@ -192,23 +212,29 @@ export default function ChatLayout() {
             )}
 
             <div ref={bottomRef} />
+            </div> {/* end centered wrapper */}
           </div>
 
           {/* Warning banner */}
           {session.warn && !isExpired && (
-            <div
-              className="mx-6 mb-1 px-3 py-2 rounded-lg flex items-center gap-2 text-xs"
-              style={{ background: "var(--amber-dim, rgba(69,26,3,0.8))", border: "1px solid rgba(245,158,11,0.3)", color: "var(--amber)", flexShrink: 0 }}
-            >
-              ⚠ 1 question remaining in this session
+            <div style={{ flexShrink: 0 }}>
+              <div className="max-w-3xl mx-auto px-8 mb-1">
+                <div
+                  className="px-3 py-2 rounded-lg flex items-center gap-2 text-xs"
+                  style={{ background: "var(--amber-dim, rgba(69,26,3,0.8))", border: "1px solid rgba(245,158,11,0.3)", color: "var(--amber)" }}
+                >
+                  ⚠ 1 question remaining in this session
+                </div>
+              </div>
             </div>
           )}
 
           {/* Input */}
           <div
-            className="px-6 pb-5 pt-3"
+            className="py-4"
             style={{ borderTop: "1px solid var(--border)", background: "var(--bg-panel)", flexShrink: 0 }}
           >
+            <div className="max-w-3xl mx-auto px-8">
             <form onSubmit={sendMessage} className="flex gap-3 items-end">
               <textarea
                 ref={textareaRef}
@@ -252,6 +278,7 @@ export default function ChatLayout() {
                 </svg>
               </button>
             </form>
+            </div> {/* end centered wrapper */}
           </div>
         </div>
       </div>

@@ -185,7 +185,10 @@ class InputValidationNode:
 
         # LOWERED THRESHOLD: Now accepts queries with score >= 2
         # This allows "List all products" (verb=2) to pass
-        is_related = score >= 0#--------------------------------------------------Future changes*------------------------------------------------------------------------------------
+        # Intentionally 0: multi-turn sessions have context-dependent follow-ups
+        # (e.g., "sort by price" or "show last month") that score low on keyword matching
+        # but are valid. Real safety gates are in sql_validation_node and query_execution_node.
+        is_related = score >= 0
 
         logger.info(f"Database intent score={score}, keywords={keyword_count}, is_related={is_related}")
         return is_related, score, keyword_count

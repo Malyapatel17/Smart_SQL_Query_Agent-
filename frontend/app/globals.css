@@ -23,14 +23,16 @@
   --font-display: 'Syne', system-ui, sans-serif;
 }
 
-*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 4; }
+@layer base {
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
-html, body {
-  background: var(--bg-deep);
-  color: var(--text-1);
-  font-family: var(--font-sans);
-  height: 100%;
-  overflow: hidden;
+  html, body {
+    background: var(--bg-deep);
+    color: var(--text-1);
+    font-family: var(--font-sans);
+    height: 100%;
+    overflow: hidden;
+  }
 }
 
 .font-display { font-family: var(--font-display) !important; }

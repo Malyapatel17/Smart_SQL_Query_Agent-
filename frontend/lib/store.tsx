@@ -30,6 +30,7 @@ interface AppState {
   isLoading: boolean;
   error: string | null;
   pendingReview: (QueryResponse & { question: string }) | null;
+  pendingQuestion: string | null;
 }
 
 type Action =
@@ -39,6 +40,7 @@ type Action =
   | { type: "SET_ERROR"; error: string | null }
   | { type: "ADD_TURN"; turn: TurnRecord }
   | { type: "SET_PENDING_REVIEW"; response: (QueryResponse & { question: string }) | null }
+  | { type: "SET_PENDING_QUESTION"; question: string | null }
   | { type: "UPDATE_SESSION"; turns_remaining: number; warn: boolean }
   | { type: "RESET" };
 
@@ -50,6 +52,7 @@ const initialState: AppState = {
   isLoading: false,
   error: null,
   pendingReview: null,
+  pendingQuestion: null,
 };
 
 function reducer(state: AppState, action: Action): AppState {
@@ -61,11 +64,13 @@ function reducer(state: AppState, action: Action): AppState {
     case "SET_LOADING":
       return { ...state, isLoading: action.loading };
     case "SET_ERROR":
-      return { ...state, error: action.error, isLoading: false };
+      return { ...state, error: action.error, isLoading: false, pendingQuestion: null };
     case "ADD_TURN":
-      return { ...state, turns: [...state.turns, action.turn], isLoading: false, pendingReview: null };
+      return { ...state, turns: [...state.turns, action.turn], isLoading: false, pendingReview: null, pendingQuestion: null };
     case "SET_PENDING_REVIEW":
-      return { ...state, pendingReview: action.response, isLoading: false };
+      return { ...state, pendingReview: action.response, isLoading: false, pendingQuestion: null };
+    case "SET_PENDING_QUESTION":
+      return { ...state, pendingQuestion: action.question };
     case "UPDATE_SESSION":
       if (!state.session) return state;
       return { ...state, session: { ...state.session, turns_remaining: action.turns_remaining, warn: action.warn } };

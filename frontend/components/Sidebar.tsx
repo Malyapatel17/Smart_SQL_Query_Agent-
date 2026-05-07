@@ -51,7 +51,7 @@ export default function Sidebar() {
 
   return (
     <aside
-      className="flex flex-col overflow-hidden"
+      className="flex flex-col min-h-0 overflow-hidden"
       style={{
         width: "240px",
         minWidth: "240px",
