@@ -222,9 +222,7 @@ pip install -r requirements.txt
 python databasetesting.py
 
 # Start the API server
-cd backend
-uvicorn main:app --reload --port 8000
-```
+uvicorn backend.main:app --reload --port 8000```
 
 The backend will be available at `http://localhost:8000`.
 

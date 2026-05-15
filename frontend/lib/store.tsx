@@ -64,7 +64,7 @@ function reducer(state: AppState, action: Action): AppState {
     case "SET_LOADING":
       return { ...state, isLoading: action.loading };
     case "SET_ERROR":
-      return { ...state, error: action.error, isLoading: false, pendingQuestion: null };
+      return { ...state, error: action.error, isLoading: action.error ? false : state.isLoading };
     case "ADD_TURN":
       return { ...state, turns: [...state.turns, action.turn], isLoading: false, pendingReview: null, pendingQuestion: null };
     case "SET_PENDING_REVIEW":
