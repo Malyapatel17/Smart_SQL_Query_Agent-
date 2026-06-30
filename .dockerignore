@@ -1,0 +1,43 @@
+# Files/dirs excluded from the Docker build context (applies to BOTH the backend
+# and frontend builds, since both use the repo root as context).
+# Smaller context = faster builds and no accidental secret/junk baked into images.
+
+# Version control
+.git
+.gitignore
+
+# Python virtual envs & caches
+.venv
+venv
+env
+__pycache__
+**/__pycache__
+*.pyc
+*.pyo
+.pytest_cache
+.mypy_cache
+
+# Node (the frontend image installs its own node_modules via `npm ci`)
+node_modules
+**/node_modules
+frontend/.next
+
+# Secrets / local env files (never bake these into an image)
+.env
+.env.*
+!.env.docker.example
+
+# Sample databases & generated exports — users bring their own DB
+data
+*.sqlite
+*.db
+*.xlsx
+
+# Editor / tooling / project meta not needed at build time
+.idea
+.vscode
+.claude
+
+# Docs & scratch
+*.md
+WORKFLOW.md

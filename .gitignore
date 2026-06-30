@@ -21,6 +21,8 @@ env/
 # =========================
 .env
 .env.example
+.env.docker
+!.env.docker.example
 # =========================
 # Pytest / coverage
 # =========================
@@ -77,3 +79,4 @@ claude.md
 Testing.md
 docker/
 
+WORKFLOW.md

@@ -53,10 +53,14 @@ app = FastAPI(
     version="1.0.0"
 )
 
-# ── CORS — allow Next.js dev server ──
+# ── CORS — allow the frontend origin ──
+# Read from FRONTEND_URL so the allowed origin can change per environment
+# (Docker, staging, prod). Falls back to the local Next.js dev server so
+# running outside Docker keeps working unchanged.
+frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=[frontend_url, "http://localhost:3000", "http://127.0.0.1:3000"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

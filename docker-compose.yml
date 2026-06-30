@@ -1,0 +1,38 @@
+# ------------------------------------------------------------------------------
+# Production-style base composition.
+#   docker compose -f docker-compose.yml up --build   -> clean prod-style run
+#   docker compose up                                 -> dev mode (the
+#       docker-compose.override.yml is auto-merged on top, adding hot-reload)
+# ------------------------------------------------------------------------------
+
+services:
+  backend:
+    build:
+      context: .                      # repo root: lets the image copy requirements.txt + backend/
+      dockerfile: backend/Dockerfile
+    env_file:
+      - .env.docker                   # GOOGLE_API_KEY / ANTHROPIC_API_KEY, etc.
+    environment:
+      # Tells the FastAPI CORS layer which browser origin to allow.
+      FRONTEND_URL: http://localhost:3000
+    ports:
+      - "8000:8000"                   # host:container — reach the API at localhost:8000
+    volumes:
+      - hf-cache:/cache/huggingface   # persist the embedding model between restarts
+
+  frontend:
+    build:
+      context: .                      # repo root: frontend/Dockerfile copies frontend/
+      dockerfile: frontend/Dockerfile
+      args:
+        # Baked into the browser bundle at build time. Must be the HOST-published
+        # backend URL (the browser runs on the host, not inside the Docker network).
+        NEXT_PUBLIC_API_URL: http://localhost:8000
+    ports:
+      - "3000:3000"                   # reach the UI at localhost:3000
+    depends_on:
+      - backend                       # start backend first (ordering, not readiness)
+
+# Named volume that survives `docker compose down` (use `down -v` to wipe it).
+volumes:
+  hf-cache:
